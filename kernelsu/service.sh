@@ -37,6 +37,41 @@ log() {
     fi
 }
 
+pkg_installed() {
+    # PackageManager knows the package regardless of lock state; the
+    # /data/app glob is a fallback that reads only device-encrypted
+    # storage. A bare [ -d /data/data/$PKG ] is NOT reliable before the
+    # first unlock: credential-encrypted app dirs may not stat until the
+    # user unlocks, which would fake a "not installed" verdict.
+    if [ -n "$(pm path "$PKG" 2>/dev/null)" ]; then
+        return 0
+    fi
+    for d in /data/app/*/"$PKG"-* /data/app/"$PKG"-*; do
+        [ -d "$d" ] && return 0
+    done
+    return 1
+}
+
+backup_macros() {
+    # Rolling macro backup: keep the last 7 daily copies of macros.json.
+    # The survival work in this project deliberately fights other modules;
+    # a data safety net comes first (DESIGN.md section 2). macros.json
+    # lives in credential-encrypted storage, so before the first unlock
+    # this silently does nothing - the watchdog loop calls it again once
+    # MacroDroid is actually running (which proves storage is unlocked).
+    MACROS="/data/data/$PKG/files/macros.json"
+    if [ -f "$MACROS" ]; then
+        day=$(date '+%Y%m%d' 2>/dev/null)
+        if [ -n "$day" ] && [ ! -f "$BACKUP_DIR/macros-$day.json" ]; then
+            cp "$MACROS" "$BACKUP_DIR/macros-$day.json" 2>/dev/null
+            # Prune: keep newest 7.
+            ls -t "$BACKUP_DIR"/macros-*.json 2>/dev/null | tail -n +8 | \
+                while IFS= read -r old; do rm -f "$old" 2>/dev/null; done
+            log "macro backup written (macros-$day.json)"
+        fi
+    fi
+}
+
 # --- One-shot boot duties (run inline, fast, then return) --------------------
 
 # Silent grants (idempotent; grants.sh guards every command itself).
@@ -44,20 +79,7 @@ if [ -f "$MODDIR/grants.sh" ]; then
     sh "$MODDIR/grants.sh" >/dev/null 2>&1
 fi
 
-# Rolling macro backup: keep the last 7 daily copies of macros.json.
-# The survival work in this project deliberately fights other modules;
-# a data safety net comes first (DESIGN.md section 2).
-MACROS="/data/data/$PKG/files/macros.json"
-if [ -f "$MACROS" ]; then
-    day=$(date '+%Y%m%d' 2>/dev/null)
-    if [ -n "$day" ] && [ ! -f "$BACKUP_DIR/macros-$day.json" ]; then
-        cp "$MACROS" "$BACKUP_DIR/macros-$day.json" 2>/dev/null
-        # Prune: keep newest 7.
-        ls -t "$BACKUP_DIR"/macros-*.json 2>/dev/null | tail -n +8 | \
-            while IFS= read -r old; do rm -f "$old" 2>/dev/null; done
-        log "macro backup written (macros-$day.json)"
-    fi
-fi
+backup_macros
 
 # --- Watchdog daemon (detached) ----------------------------------------------
 # Single-instance guard: a lock dir claimed atomically with mkdir.
@@ -80,6 +102,7 @@ fi
 (
     fails=0
     notified=0
+    grants_rerun=0
     while true; do
         # Kill-switch: if the flag file exists, idle. The same flag disables
         # the Vector hooks at install time (DESIGN.md section 5.3); here it
@@ -96,12 +119,23 @@ fi
             date '+%s' > "$HEARTBEAT" 2>/dev/null
             echo -900 > "/proc/$pid/oom_score_adj" 2>/dev/null
             fails=0
+            # First sighting after boot proves credential-encrypted
+            # storage is unlocked (the app process exists). Re-run the
+            # boot duties that may silently no-op pre-unlock: the silent
+            # grants (idempotent) and the daily macro backup.
+            if [ "$grants_rerun" != 1 ]; then
+                grants_rerun=1
+                if [ -f "$MODDIR/grants.sh" ]; then
+                    sh "$MODDIR/grants.sh" >/dev/null 2>&1
+                fi
+            fi
+            backup_macros
             sleep 15
         else
             # Package not installed at all: retrying `am` every minute
             # forever is pointless noise. Log once, then re-check every 5
             # minutes until it appears.
-            if [ ! -d "/data/data/$PKG" ]; then
+            if ! pkg_installed; then
                 if [ "$notified" != 1 ]; then
                     log "MacroDroid not installed; watchdog idling"
                     notified=1
