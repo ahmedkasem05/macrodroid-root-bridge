@@ -66,7 +66,11 @@ if ! mkdir "$LOCK" 2>/dev/null; then
     # A previous instance may have died without cleaning up. If the recorded
     # PID is gone, reclaim the lock; otherwise another daemon is alive.
     oldpid=$(cat "$LOCK/pid" 2>/dev/null)
-    if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+    # Trust the recorded pid only if it is alive AND its cmdline is this
+    # module's service script - a bare kill -0 also succeeds when the pid
+    # number was reused by an unrelated process.
+    if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null && \
+       grep -q 'service\.sh' "/proc/$oldpid/cmdline" 2>/dev/null; then
         exit 0
     fi
     rm -rf "$LOCK" 2>/dev/null
@@ -75,6 +79,7 @@ fi
 
 (
     fails=0
+    notified=0
     while true; do
         # Kill-switch: if the flag file exists, idle. The same flag disables
         # the Vector hooks at install time (DESIGN.md section 5.3); here it
@@ -93,6 +98,18 @@ fi
             fails=0
             sleep 15
         else
+            # Package not installed at all: retrying `am` every minute
+            # forever is pointless noise. Log once, then re-check every 5
+            # minutes until it appears.
+            if [ ! -d "/data/data/$PKG" ]; then
+                if [ "$notified" != 1 ]; then
+                    log "MacroDroid not installed; watchdog idling"
+                    notified=1
+                fi
+                sleep 300
+                continue
+            fi
+            notified=0
             # Dead (SIGKILL, crash, or a killer module): relaunch the FGS.
             # The service start also un-freezes / un-stops the package as a
             # side effect on most builds.
