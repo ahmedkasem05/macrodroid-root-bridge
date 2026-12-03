@@ -28,11 +28,54 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
  * missing or has a different signature on the running build (e.g. after a
  * crDroid OTA), NONE of the family is installed and the fact is logged.
  * A half-installed shield is worse than none.
+ *
+ * The veto is package-wide by design: at this seam there is no reliable
+ * caller identity, so the Settings app's own Force Stop button is vetoed
+ * too. The documented escape hatch (DESIGN.md section 5.3) is the suspend
+ * property [VETO_OFF_PROP]: while root has it set to 1/true, vetoes are
+ * suspended (and that fact is re-logged every minute, so a forgotten
+ * property cannot silently leave the shield off). That is the supported
+ * way to update or uninstall MacroDroid.
  */
 object SystemServerShield {
 
     private const val TARGET_PACKAGE = "com.arlosoft.macrodroid"
     private const val AMS_CLASS = "com.android.server.am.ActivityManagerService"
+    private const val VETO_OFF_PROP = "sys.mdbridge.veto_off"
+    private const val PROP_CACHE_MS = 5_000L
+    private const val LOG_WINDOW_MS = 60_000L
+
+    /** Throttle state for veto logging; counters are approximate under
+     *  concurrent Binder threads, which is fine for a log summary. */
+    private object VetoLog {
+        @Volatile var windowStartMs = 0L
+        @Volatile var count = 0
+        @Volatile var lastOffLogMs = 0L
+    }
+
+    private object PropCache {
+        @Volatile var checkedAtMs = 0L
+        @Volatile var vetoOff = false
+    }
+
+    /** Raw property value, for the install log line (test evidence). */
+    private fun vetoOffPropValue(): String = try {
+        val cls = Class.forName("android.os.SystemProperties")
+        val get = cls.getMethod("get", String::class.java, String::class.java)
+        (get.invoke(null, VETO_OFF_PROP, "") as? String) ?: ""
+    } catch (t: Throwable) {
+        ""
+    }
+
+    private fun vetoSuspended(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - PropCache.checkedAtMs >= PROP_CACHE_MS) {
+            PropCache.checkedAtMs = now
+            val v = vetoOffPropValue()
+            PropCache.vetoOff = v == "1" || v.equals("true", ignoreCase = true)
+        }
+        return PropCache.vetoOff
+    }
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
@@ -77,7 +120,10 @@ object SystemServerShield {
         XposedBridge.hookMethod(forceStop, veto)
         XposedBridge.hookMethod(forceStopLocked, veto)
         XposedBridge.hookMethod(killBackground, veto)
-        Log.sys("family S1 installed: force-stop/kill veto active for $TARGET_PACKAGE only")
+        Log.sys(
+            "family S1 installed: force-stop/kill veto active for $TARGET_PACKAGE only; " +
+                "$VETO_OFF_PROP='${vetoOffPropValue()}'"
+        )
     }
 
     /**
@@ -92,9 +138,27 @@ object SystemServerShield {
         override fun beforeHookedMethod(param: MethodHookParam) {
             Guard.wrap("SystemServerShield.veto") {
                 val pkg = param.args.getOrNull(0) as? String ?: return@wrap
-                if (pkg == TARGET_PACKAGE) {
-                    param.result = null // void return; skips the original call
-                    Log.sys("vetoed ${param.method.name} for $TARGET_PACKAGE")
+                if (pkg != TARGET_PACKAGE) return@wrap
+                val now = System.currentTimeMillis()
+                if (vetoSuspended()) {
+                    // Suspended for a MacroDroid update/uninstall: let the
+                    // call through, but keep saying so once a minute.
+                    if (now - VetoLog.lastOffLogMs >= LOG_WINDOW_MS) {
+                        VetoLog.lastOffLogMs = now
+                        Log.sys("veto OFF by property $VETO_OFF_PROP; allowing ${param.method.name} for $TARGET_PACKAGE")
+                    }
+                    return@wrap
+                }
+                param.result = null // void return; skips the original call
+                // Rate-conscious logging (DESIGN.md section 5.1): at most
+                // one summary line per minute, with the window's count -
+                // a killer looping every second must not flood the log.
+                VetoLog.count++
+                if (now - VetoLog.windowStartMs >= LOG_WINDOW_MS) {
+                    val n = VetoLog.count
+                    VetoLog.count = 0
+                    VetoLog.windowStartMs = now
+                    Log.sys("vetoed ${param.method.name} for $TARGET_PACKAGE ($n veto(es) in this window)")
                 }
             }
         }
