@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Module scope: MacroDroid's own process (Layer 1) + system_server
+      (Layer 2 shield). Nothing else is ever hooked.
+    -->
+    <string-array name="xposed_scope">
+        <item>com.arlosoft.macrodroid</item>
+        <item>android</item>
+    </string-array>
+</resources>
