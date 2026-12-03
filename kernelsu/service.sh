@@ -22,6 +22,11 @@ STATE_DIR="/data/local/tmp/mdbridge"
 BACKUP_DIR="/data/adb/mdbridge-backup"
 LOG="$STATE_DIR/watchdog.log"
 HEARTBEAT="$STATE_DIR/heartbeat"
+# Written by the Vector module INSIDE MacroDroid's process (epoch seconds,
+# rewritten every ~20 s). Watchdog liveness ($HEARTBEAT above) only proves THIS
+# script is running; this file proves MacroDroid itself is not frozen/wedged.
+APP_HB="/data/data/$PKG/files/mdbridge-heartbeat"
+APP_HB_STALE=90   # seconds; 4+ missed beats. Doze/CPU stalls stay well under this.
 DISABLE_FLAG="/data/local/tmp/mdbridge.DISABLE"
 
 mkdir -p "$STATE_DIR" "$BACKUP_DIR" 2>/dev/null
@@ -103,6 +108,8 @@ fi
     fails=0
     notified=0
     grants_rerun=0
+    hb_seen=0      # 1 once a fresh app heartbeat was observed this daemon run
+    stale_strikes=0
     while true; do
         # Kill-switch: if the flag file exists, idle. The same flag disables
         # the Vector hooks at install time (DESIGN.md section 5.3); here it
@@ -130,8 +137,37 @@ fi
                 fi
             fi
             backup_macros
+            # Freeze/wedge detection (pid alive, heartbeat stale). Only armed
+            # after a FRESH beat was seen this run, so a missing Vector module,
+            # a disabled hook or a pre-unlock boot can never trigger it.
+            now=$(date '+%s' 2>/dev/null)
+            beat=$(cat "$APP_HB" 2>/dev/null)
+            case "$beat" in ''|*[!0-9]*) beat="" ;; esac
+            case "$now" in ''|*[!0-9]*) now="" ;; esac
+            if [ -n "$beat" ] && [ -n "$now" ]; then
+                age=$((now - beat))
+                if [ "$age" -le "$APP_HB_STALE" ]; then
+                    if [ "$hb_seen" != 1 ]; then
+                        log "app heartbeat seen; freeze detection armed"
+                    fi
+                    hb_seen=1
+                    stale_strikes=0
+                elif [ "$hb_seen" = 1 ]; then
+                    stale_strikes=$((stale_strikes + 1))
+                    # Two consecutive stale checks (~30 s) before acting.
+                    if [ "$stale_strikes" -ge 2 ]; then
+                        log "app heartbeat stale (${age}s) with pid $pid alive: frozen or wedged; poking service"
+                        am start-foreground-service -n "$SVC" >/dev/null 2>&1
+                        stale_strikes=0
+                    fi
+                fi
+            fi
             sleep 15
         else
+            # Process gone: forget the heartbeat state, the new process
+            # must prove itself with a fresh beat again.
+            hb_seen=0
+            stale_strikes=0
             # Package not installed at all: retrying `am` every minute
             # forever is pointless noise. Log once, then re-check every 5
             # minutes until it appears.
