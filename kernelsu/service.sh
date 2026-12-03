@@ -122,6 +122,7 @@ fi
         fi
 
         pid=$(pidof "$PKG" 2>/dev/null)
+        pid=${pid%% *}   # one pid only, in case pidof ever lists several
         if [ -n "$pid" ]; then
             # Alive: refresh heartbeat, re-pin OOM score so LMK pressure
             # treats the engine as near-unkillable (DESIGN.md section 4.3).
@@ -163,11 +164,17 @@ fi
                     stale_strikes=0
                 elif [ "$hb_seen" = 1 ]; then
                     stale_strikes=$((stale_strikes + 1))
-                    # Two consecutive stale checks (~30 s) before acting.
-                    if [ "$stale_strikes" -ge 2 ]; then
+                    # Three consecutive stale checks (~45 s) before acting: after
+                    # a deep-sleep wake the app's beat thread needs up to ~20 s to
+                    # write again, so one or two stale reads are normal.
+                    if [ "$stale_strikes" -ge 3 ]; then
                         log "app heartbeat stale (${age}s) with pid $pid alive: frozen or wedged; poking service"
                         am start-foreground-service -n "$SVC" >/dev/null 2>&1
                         stale_strikes=0
+                        # Disarm until a fresh beat is seen again: if the beat
+                        # never returns (module disabled, hook gone) this must
+                        # not poke the service every 45 s forever.
+                        hb_seen=0
                     fi
                 fi
             fi
