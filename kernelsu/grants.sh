@@ -19,6 +19,14 @@ mkdir -p "$STATE_DIR" 2>/dev/null
 
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') grants: $*" >> "$LOG" 2>/dev/null
+    # Bounded like watchdog.log: this script runs on every boot and every
+    # first MacroDroid sighting and writes ~30 lines per pass.
+    if [ -f "$LOG" ]; then
+        size=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+        if [ "$size" -gt 204800 ] 2>/dev/null; then
+            tail -c 102400 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG" 2>/dev/null
+        fi
+    fi
 }
 
 # run <description> <command...> - execute, log outcome, always succeed.
