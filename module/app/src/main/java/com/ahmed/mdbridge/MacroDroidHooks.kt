@@ -83,7 +83,7 @@ object MacroDroidHooks {
         Log.app(
             "Layer 1 installed: settings gate " +
                 (if (SPOOF_ENABLED) "SPOOFING" else "OBSERVE-ONLY (spoof off until Phase 6)") +
-                "; heartbeat writer running"
+                "; heartbeat hook armed (writer starts at Application.onCreate)"
         )
     }
 
@@ -143,8 +143,12 @@ object MacroDroidHooks {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     Guard.wrap("MacroDroidHooks.heartbeatStart") {
                         if (heartbeatStarted) return@wrap
-                        heartbeatStarted = true
                         val app = param.thisObject as? Application ?: return@wrap
+                        // Main process only: a live secondary process must
+                        // not mask a frozen main process - they share the
+                        // same files dir and would keep the beat fresh.
+                        if (Application.getProcessName() != app.packageName) return@wrap
+                        heartbeatStarted = true
                         val file = File(app.filesDir, HEARTBEAT_FILE)
                         val thread = Thread {
                             while (true) {
@@ -165,6 +169,9 @@ object MacroDroidHooks {
                         thread.isDaemon = true
                         thread.name = "mdbridge-heartbeat"
                         thread.start()
+                        // Logged HERE, where the writer demonstrably starts -
+                        // the install line only proves the hook was armed.
+                        Log.app("heartbeat thread started (main process, ${HEARTBEAT_PERIOD_MS / 1000}s beat)")
                     }
                 }
             }
