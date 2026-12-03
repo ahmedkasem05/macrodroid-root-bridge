@@ -1,0 +1,95 @@
+name: build
+
+# Builds the Vector module APK and the KernelSU module zip.
+# Signing policy: if the KEYSTORE_* secrets are configured, the release APK is
+# signed with that keystore; otherwise a debug-signed APK is produced.
+# Either way the artifact is directly installable - the user never has to
+# sign or build anything.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform 36
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Shell script syntax check
+        run: |
+          for s in kernelsu/*.sh; do sh -n "$s" && echo "OK $s"; done
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK (always installable)
+        working-directory: module
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Build release APK
+        working-directory: module
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: Sign release APK (only when keystore secrets exist)
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+          UNSIGNED=$(ls module/app/build/outputs/apk/release/*unsigned*.apk | head -1)
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -f 4 "$UNSIGNED" /tmp/aligned.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks /tmp/release.keystore \
+            --ks-pass "pass:$KEYSTORE_PASSWORD" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:$KEY_PASSWORD" \
+            --out /tmp/mdbridge-release-signed.apk /tmp/aligned.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify /tmp/mdbridge-release-signed.apk
+
+      - name: Stage artifacts
+        run: |
+          mkdir -p dist
+          # Prefer the signed release; fall back to the debug-signed APK.
+          if [ -f /tmp/mdbridge-release-signed.apk ]; then
+            cp /tmp/mdbridge-release-signed.apk dist/MacroDroidRootBridge.apk
+          else
+            cp module/app/build/outputs/apk/debug/app-debug.apk dist/MacroDroidRootBridge.apk
+          fi
+          cd kernelsu && zip -r ../dist/macrodroid-root-bridge-kernelsu.zip . \
+            -x '*.DS_Store' && cd ..
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macrodroid-root-bridge
+          path: dist/
+
+      - name: Attach to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/MacroDroidRootBridge.apk
+            dist/macrodroid-root-bridge-kernelsu.zip
