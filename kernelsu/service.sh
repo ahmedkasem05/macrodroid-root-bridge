@@ -22,7 +22,7 @@ STATE_DIR="/data/local/tmp/mdbridge"
 BACKUP_DIR="/data/adb/mdbridge-backup"
 LOG="$STATE_DIR/watchdog.log"
 HEARTBEAT="$STATE_DIR/heartbeat"
-DISABLE_FLAG="$STATE_DIR/mdbridge.DISABLE"
+DISABLE_FLAG="/data/local/tmp/mdbridge.DISABLE"
 
 mkdir -p "$STATE_DIR" "$BACKUP_DIR" 2>/dev/null
 
