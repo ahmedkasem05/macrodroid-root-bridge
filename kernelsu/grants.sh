@@ -52,6 +52,12 @@ fi
 run "allow notification listener" \
     cmd notification allow_listener \
     "$PKG/com.arlosoft.macrodroid.triggers.services.NotificationService"
+# The app declares a second listener class for Android 8+ (REPORT B3,
+# VERIFICATION). Which one the running build binds is not confirmed on-device,
+# so allow both: allowing a component that is not the active one is harmless.
+run "allow notification listener (Oreo)" \
+    cmd notification allow_listener \
+    "$PKG/com.arlosoft.macrodroid.triggers.services.NotificationServiceOreo"
 
 # Usage stats (foreground-app fallback / app-usage triggers).
 run "appops GET_USAGE_STATS allow" appops set "$PKG" GET_USAGE_STATS allow
