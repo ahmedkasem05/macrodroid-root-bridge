@@ -1,0 +1,118 @@
+#!/system/bin/sh
+# service.sh - KernelSU late-start service entry + MacroDroid watchdog daemon.
+#
+# Part of the MacroDroid Root Bridge (Layer 0, KernelSU).
+# Design contract (docs/DESIGN.md section 4.3):
+#   * Direct SIGKILL from a root shell CANNOT be vetoed by any Java hook.
+#     This watchdog is the answer to that vector: it notices the death and
+#     relaunches MacroDroid's foreground service. Macros live on disk, so a
+#     restart loses nothing but a few seconds of trigger coverage.
+#   * The AMS veto hooks (Layer 2, Vector module) stop `am force-stop` and
+#     its stopped-state damage, which a watchdog alone could not undo.
+#     Neither half suffices alone; together they cover the kill vectors.
+#
+# Defensive by contract: this script runs at boot. It must never hang boot,
+# never busy-loop, and never exit non-zero. The daemon detaches immediately;
+# the parent script returns at once.
+
+MODDIR="${0%/*}"
+PKG="com.arlosoft.macrodroid"
+SVC="$PKG/com.arlosoft.macrodroid.MacroDroidService"
+STATE_DIR="/data/local/tmp/mdbridge"
+BACKUP_DIR="/data/adb/mdbridge-backup"
+LOG="$STATE_DIR/watchdog.log"
+HEARTBEAT="$STATE_DIR/heartbeat"
+DISABLE_FLAG="$STATE_DIR/mdbridge.DISABLE"
+
+mkdir -p "$STATE_DIR" "$BACKUP_DIR" 2>/dev/null
+
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') watchdog: $*" >> "$LOG" 2>/dev/null
+    # Keep the log bounded (last ~200 KB) so a long uptime cannot fill /data.
+    if [ -f "$LOG" ]; then
+        size=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+        if [ "$size" -gt 204800 ] 2>/dev/null; then
+            tail -c 102400 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG" 2>/dev/null
+        fi
+    fi
+}
+
+# --- One-shot boot duties (run inline, fast, then return) --------------------
+
+# Silent grants (idempotent; grants.sh guards every command itself).
+if [ -f "$MODDIR/grants.sh" ]; then
+    sh "$MODDIR/grants.sh" >/dev/null 2>&1
+fi
+
+# Rolling macro backup: keep the last 7 daily copies of macros.json.
+# The survival work in this project deliberately fights other modules;
+# a data safety net comes first (DESIGN.md section 2).
+MACROS="/data/data/$PKG/files/macros.json"
+if [ -f "$MACROS" ]; then
+    day=$(date '+%Y%m%d' 2>/dev/null)
+    if [ -n "$day" ] && [ ! -f "$BACKUP_DIR/macros-$day.json" ]; then
+        cp "$MACROS" "$BACKUP_DIR/macros-$day.json" 2>/dev/null
+        # Prune: keep newest 7.
+        ls -t "$BACKUP_DIR"/macros-*.json 2>/dev/null | tail -n +8 | \
+            while IFS= read -r old; do rm -f "$old" 2>/dev/null; done
+        log "macro backup written (macros-$day.json)"
+    fi
+fi
+
+# --- Watchdog daemon (detached) ----------------------------------------------
+# Single-instance guard: a lock dir claimed atomically with mkdir.
+LOCK="$STATE_DIR/watchdog.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    # A previous instance may have died without cleaning up. If the recorded
+    # PID is gone, reclaim the lock; otherwise another daemon is alive.
+    oldpid=$(cat "$LOCK/pid" 2>/dev/null)
+    if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+        exit 0
+    fi
+    rm -rf "$LOCK" 2>/dev/null
+    mkdir "$LOCK" 2>/dev/null || exit 0
+fi
+
+(
+    echo $$ > "$LOCK/pid" 2>/dev/null
+    fails=0
+    log "daemon started (pid $$)"
+    while true; do
+        # Kill-switch: if the flag file exists, idle. The same flag disables
+        # the Vector hooks at install time (DESIGN.md section 5.3); here it
+        # also parks the watchdog so a rescue session is fully quiet.
+        if [ -f "$DISABLE_FLAG" ]; then
+            sleep 30
+            continue
+        fi
+
+        pid=$(pidof "$PKG" 2>/dev/null)
+        if [ -n "$pid" ]; then
+            # Alive: refresh heartbeat, re-pin OOM score so LMK pressure
+            # treats the engine as near-unkillable (DESIGN.md section 4.3).
+            date '+%s' > "$HEARTBEAT" 2>/dev/null
+            echo -900 > "/proc/$pid/oom_score_adj" 2>/dev/null
+            fails=0
+            sleep 15
+        else
+            # Dead (SIGKILL, crash, or a killer module): relaunch the FGS.
+            # The service start also un-freezes / un-stops the package as a
+            # side effect on most builds.
+            log "MacroDroid process not found; relaunching (fail #$fails)"
+            am start-foreground-service -n "$SVC" >/dev/null 2>&1
+            fails=$((fails + 1))
+            # Exponential-ish backoff, capped: 15s, 30s, 60s, 60s...
+            # Prevents a boot-loop-style spin if the app itself is broken.
+            if [ "$fails" -ge 3 ]; then
+                sleep 60
+            elif [ "$fails" -ge 2 ]; then
+                sleep 30
+            else
+                sleep 15
+            fi
+        fi
+    done
+) >/dev/null 2>&1 &
+
+# Parent returns immediately; boot is never blocked by this script.
+exit 0
