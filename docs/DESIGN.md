@@ -75,7 +75,7 @@ Input injection does **not** need a system_server hook: the root daemon can inje
 
 ### 4.3 AMS protection shield (the survival hooks — highest care)
 
-Ahmed runs **five aggressive app-killing KernelSU modules**. Their plausible kill vectors, and the counter for each:
+Ahmed's suspected "five aggressive app-killing modules" were identified on-device on 2026-12-03: the KernelSU modules Frosty - Battery Saver, Universal GMS Doze, Disable Unwanted Google Play Service and Disable Google Analytics (all GMS/doze-focused, indirect risk only), plus two apps — Thanox Pro (**no profile configured for MacroDroid: dormant**) and HyperCool (cooler-style background kills; the one plausible active killer, through the force-stop / killBackgroundProcesses doors S1 vetoes). Their plausible kill vectors, and the counter for each:
 
 | Kill vector | Mechanism | Countermeasure | Layer |
 |---|---|---|---|
@@ -164,7 +164,7 @@ Static signature verification against his `services.jar` → unit-style install 
 | 1 | system_server hook crash → bootloop | §5.1 containment + fail-closed install + one-family-at-a-time + kill-switch + rescue drill *before* first install (§5.3, §5.5) |
 | 2 | crDroid build differs from AOSP signatures | Phase 2 ground-truth extraction; rule #5 turns mismatch into no-op, not crash |
 | 3 | Killer module SIGKILLs the process (unvetoable) | Watchdog relaunch + on-disk macro store; gap ~15–20 s, stated honestly (§4.3) |
-| 4 | Killer module kills the watchdog | Heartbeat staleness alarm in-app; watchdog duplicated across KernelSU boot stages |
+| 4 | Killer module kills the watchdog | Watchdog duplicated across KernelSU boot stages (post-fs-data lock clearing + late-start service); an in-app staleness alarm is unproven (SELinux, §4.3b) and not relied on |
 | 5 | UiAutomation-as-root unstable on Android 16 | Phase 8 isolation; fallback keeps content plane on the real service (§6) |
 | 6 | Bridge becomes a privilege-escalation hole for other apps | UID-checked abstract socket, MacroDroid-shaped operations only, no shell passthrough (§3.3) |
 | 7 | MacroDroid update reshuffles seams | Reflective seam resolution + per-seam disable; stock APK untouched so worst case = stock behaviour (§5.2 #10) |
