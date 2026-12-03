@@ -78,8 +78,11 @@ object MacroDroidHooks {
         "com.arlosoft.macrodroid/com.arlosoft.macrodroid.action.services.UIInteractionAccessibilityService"
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
-        hookSecureGetters()
-        startHeartbeat()
+        // Heartbeat FIRST, and each hook in its own Guard: a failure in the
+        // settings-gate hook must never cost us the freeze signal the
+        // watchdog depends on (and vice versa).
+        Guard.wrap("MacroDroidHooks.install.heartbeat") { startHeartbeat() }
+        Guard.wrap("MacroDroidHooks.install.secureGate") { hookSecureGetters() }
         Log.app(
             "Layer 1 installed: settings gate " +
                 (if (SPOOF_ENABLED) "SPOOFING" else "OBSERVE-ONLY (spoof off until Phase 6)") +
