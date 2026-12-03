@@ -85,8 +85,10 @@ Android SDK 36; the repo has no Gradle wrapper, CI uses Gradle 8.9 as well).
 **Install order (Phase 3, staged — do not skip the drill):**
 1. Flash `kernelsu/` as a KernelSU module, reboot, confirm the watchdog log
    at `/data/local/tmp/mdbridge/watchdog.log`.
-2. Take a manual copy of `macros.json` first, and after the first reboot
-   check that `/data/adb/mdbridge-backup/` has a daily backup. Then test the
+2. Take a manual copy of the `files/macros/` directory first (MacroDroid
+   6.2.9 keeps macros there, not in `macros.json`), and after the first
+   reboot check that `/data/adb/mdbridge-backup/` has a daily `macros-<day>/`
+   backup (it stays empty until you create your first macro). Then test the
    rescue paths: KernelSU safe mode (R2, primary) and the `mdbridge.DISABLE`
    flag (reboot, confirm stock behaviour, delete the flag). Vector safe mode
    (R1) is unverified until drilled. See `docs/DESIGN.md` §5.
