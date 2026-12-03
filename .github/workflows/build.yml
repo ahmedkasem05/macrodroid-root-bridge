@@ -49,8 +49,17 @@ jobs:
         working-directory: module
         run: gradle :app:assembleRelease --stacktrace
 
+      - name: Check keystore secrets
+        id: keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Sign release APK (only when keystore secrets exist)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: steps.keystore.outputs.present == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
