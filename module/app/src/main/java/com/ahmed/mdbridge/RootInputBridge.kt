@@ -51,7 +51,9 @@ object InputCommands {
 
 /**
  * Stateful executor holding one persistent root shell. All methods are
- * synchronized and fail-soft: any failure closes the shell, returns false,
+ * synchronized and fail-soft (a `true` return means the command was written
+ * to the shell, not that it ran successfully; `su` being denied shows up
+ * only as the shell dying before the next call): any failure closes the shell, returns false,
  * and the next call transparently tries to open a fresh one. Nothing here
  * throws to a caller.
  */
@@ -88,7 +90,21 @@ class RootInputBridge {
         if (live != null && live.isAlive && stdin != null) return stdin
         closeQuietly()
         return try {
-            val p = Runtime.getRuntime().exec("su")
+            // stderr is merged into stdout and stdout is drained by a daemon
+            // thread: an unread su pipe fills up (~64 KB) and then blocks the
+            // shell, which would silently freeze every later input command.
+            val p = ProcessBuilder("su").redirectErrorStream(true).start()
+            val drain = Thread(Runnable {
+                try {
+                    val buf = ByteArray(1024)
+                    val ins = p.inputStream
+                    while (ins.read(buf) >= 0) { /* discard */ }
+                } catch (t: Throwable) {
+                    // Pipe closed: shell is gone, nothing to drain.
+                }
+            }, "mdbridge-su-drain")
+            drain.isDaemon = true
+            drain.start()
             process = p
             stdin = DataOutputStream(p.outputStream)
             stdin
@@ -99,6 +115,13 @@ class RootInputBridge {
     }
 
     private fun closeQuietly() {
+        try {
+            // Ask the root shell to exit so it does not outlive us as an orphan.
+            stdin?.writeBytes("exit\n")
+            stdin?.flush()
+        } catch (t: Throwable) {
+            // Already dead.
+        }
         try {
             stdin?.close()
         } catch (t: Throwable) {
