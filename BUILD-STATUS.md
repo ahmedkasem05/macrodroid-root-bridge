@@ -45,6 +45,17 @@ that *can* be proven without Gradle is proven below.
   packaging, manifest merge, dexing) — CI's job. Runtime behaviour on the
   device — Phase 3's job (staged install + soak, DESIGN.md §5.5).
 
+## CI (GitHub Actions)
+
+- ✅ Run #30 on `main` at commit `948c9a65` finished green: JDK 17, SDK 36,
+  shell syntax check, debug and release Gradle builds, artifact
+  `macrodroid-root-bridge` (769118 bytes, not expired). No `KEYSTORE_*`
+  secrets are configured, so the signing step is skipped and the APK in the
+  artifact is the debug-signed one (it installs directly). The release step
+  runs on tags only. The shell syntax check is `sh -n` on the CI runner, not
+  on the phone's toybox shell.
+- ⚠️ CI proves it compiles and packages. It does not prove runtime behaviour.
+
 ## KernelSU module (kernelsu/)
 
 - ✅ `sh -n` syntax check passed for `service.sh`, `grants.sh`,
@@ -55,6 +66,10 @@ that *can* be proven without Gradle is proven below.
   kill-switch flag parks the daemon, and `service.sh` returns immediately
   (daemon detached) so boot can never hang on it.
 - ⚠️ **Not validated locally**: actual execution on the device (Phase 3).
+- ✅ Second review pass (2026-12-03): the watchdog was run in a sandbox with
+  stubbed `pidof`/`am`/`pm`: arming on a fresh app heartbeat, one poke after
+  three stale checks, disarm until a fresh beat, the grants pass and the
+  daily backup all behaved as designed.
 
 ## GitHub publish
 
