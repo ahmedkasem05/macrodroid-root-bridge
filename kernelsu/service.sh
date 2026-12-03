@@ -58,17 +58,38 @@ pkg_installed() {
 }
 
 backup_macros() {
-    # Rolling macro backup: keep the last 7 daily copies of macros.json.
+    # Rolling macro backup: keep the last 7 daily copies of the macro store.
     # The survival work in this project deliberately fights other modules;
-    # a data safety net comes first (DESIGN.md section 2). macros.json
-    # lives in credential-encrypted storage, so before the first unlock
-    # this silently does nothing - the watchdog loop calls it again once
+    # a data safety net comes first (DESIGN.md section 2). The store lives
+    # in credential-encrypted storage, so before the first unlock this
+    # silently does nothing - the watchdog loop calls it again once
     # MacroDroid is actually running (which proves storage is unlocked).
-    MACROS="/data/data/$PKG/files/macros.json"
-    if [ -f "$MACROS" ]; then
-        day=$(date '+%Y%m%d' 2>/dev/null)
-        if [ -n "$day" ] && [ ! -f "$BACKUP_DIR/macros-$day.json" ]; then
-            cp "$MACROS" "$BACKUP_DIR/macros-$day.json" 2>/dev/null
+    # MacroDroid 6.2.9 keeps macros in the files/macros/ DIRECTORY (verified
+    # on-device 2026-12-03), not in a single macros.json - the old file
+    # check never matched, so this backup silently never ran. The legacy
+    # file branch stays as a fallback for other versions. Copies go to a
+    # temp name and are moved into place, so an interrupted copy can never
+    # leave a partial backup that blocks the day's retry.
+    MACROS_DIR="/data/data/$PKG/files/macros"
+    MACROS_FILE="/data/data/$PKG/files/macros.json"
+    day=$(date '+%Y%m%d' 2>/dev/null)
+    [ -n "$day" ] || return 0
+    if [ -d "$MACROS_DIR" ] && [ -n "$(ls -A "$MACROS_DIR" 2>/dev/null)" ]; then
+        if [ ! -d "$BACKUP_DIR/macros-$day" ]; then
+            rm -rf "$BACKUP_DIR/.tmp-macros" 2>/dev/null
+            if cp -r "$MACROS_DIR" "$BACKUP_DIR/.tmp-macros" 2>/dev/null; then
+                rm -rf "$BACKUP_DIR/macros-$day" 2>/dev/null
+                mv "$BACKUP_DIR/.tmp-macros" "$BACKUP_DIR/macros-$day" 2>/dev/null
+                # Prune: keep newest 7 (the */ pattern matches dirs only,
+                # never the .json files below).
+                ls -dt "$BACKUP_DIR"/macros-*/ 2>/dev/null | tail -n +8 | \
+                    while IFS= read -r old; do rm -rf "$old" 2>/dev/null; done
+                log "macro backup written (macros-$day/)"
+            fi
+        fi
+    elif [ -f "$MACROS_FILE" ] && [ ! -f "$BACKUP_DIR/macros-$day.json" ]; then
+        if cp "$MACROS_FILE" "$BACKUP_DIR/.tmp-macros.json" 2>/dev/null; then
+            mv "$BACKUP_DIR/.tmp-macros.json" "$BACKUP_DIR/macros-$day.json" 2>/dev/null
             # Prune: keep newest 7.
             ls -t "$BACKUP_DIR"/macros-*.json 2>/dev/null | tail -n +8 | \
                 while IFS= read -r old; do rm -f "$old" 2>/dev/null; done
