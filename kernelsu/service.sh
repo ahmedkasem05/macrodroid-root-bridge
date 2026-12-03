@@ -74,9 +74,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 
 (
-    echo $$ > "$LOCK/pid" 2>/dev/null
     fails=0
-    log "daemon started (pid $$)"
     while true; do
         # Kill-switch: if the flag file exists, idle. The same flag disables
         # the Vector hooks at install time (DESIGN.md section 5.3); here it
@@ -113,6 +111,12 @@ fi
         fi
     done
 ) >/dev/null 2>&1 &
+# Record the daemon's REAL pid ($! = the background subshell). The subshell
+# cannot do this itself: $$ inside ( ) expands to the parent's pid, which
+# exits at once - a stale pid file would make the single-instance guard
+# reclaim the lock on every service.sh re-run and spawn duplicate daemons.
+echo $! > "$LOCK/pid" 2>/dev/null
+log "daemon started (pid $!)"
 
 # Parent returns immediately; boot is never blocked by this script.
 exit 0
