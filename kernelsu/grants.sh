@@ -79,8 +79,15 @@ run "deviceidle whitelist add" cmd deviceidle whitelist "+$PKG"
 # --- Device admin: retire it (REPLACEMENT-MAP row 4) -------------------------
 # Lock-screen duties move to root shell (input keyevent 26). If MacroDroid is
 # still an active admin, remove it so the dependency is gone, not just bypassed.
+# The guard must match ONLY an Enabled Device Admins entry: the dump prints
+# components at line start as "<pkg>/<class minus package prefix>:" (the
+# class part may or may not start with a dot), while the bare package name
+# also appears in unrelated lists (e.g. "Packages subject to suspension"),
+# which made the old grep -q "$PKG" guard attempt - and log as FAILED - a
+# removal on every pass even with no admin present (verified on-device
+# 2026-12-03: MacroDroid is not an enabled device admin at all).
 ADMIN="$PKG/com.arlosoft.macrodroid.triggers.receivers.MacroDroidDeviceAdminReceiver"
-if dumpsys device_policy 2>/dev/null | grep -q "$PKG"; then
+if dumpsys device_policy 2>/dev/null | grep -Eq "^ +$PKG/[A-Za-z0-9_.]*MacroDroidDeviceAdminReceiver:"; then
     run "remove active device admin" cmd device_policy remove-active-admin "$ADMIN"
 fi
 
