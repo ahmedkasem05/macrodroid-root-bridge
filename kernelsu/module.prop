@@ -1,0 +1,6 @@
+id=macrodroid-root-bridge
+name=MacroDroid Root Bridge (Layer 0)
+version=v0.1.0
+versionCode=1
+author=Ahmed Kasem / Muse
+description=Root foundation for running MacroDroid on KernelSU + Vector only: watchdog daemon that keeps MacroDroid alive against aggressive app-killer modules, silent permission/appops grants, and macro backups. No hooks live here - all hooking is in the companion Vector module.
