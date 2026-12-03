@@ -16,5 +16,7 @@ rm -f "$STATE_DIR/heartbeat" 2>/dev/null
 rm -f "$STATE_DIR/watchdog.log" 2>/dev/null
 rm -f "$STATE_DIR/grants.log" 2>/dev/null
 rm -rf "$STATE_DIR/watchdog.lock" 2>/dev/null
+# Heartbeat written by the Vector module inside the app's own data dir.
+rm -f /data/data/com.arlosoft.macrodroid/files/mdbridge-heartbeat 2>/dev/null
 
 exit 0
