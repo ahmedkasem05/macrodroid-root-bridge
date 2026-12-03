@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_description">Runs MacroDroid on KernelSU root + Vector only: bridges its accessibility gates to root, and shields it in system_server against force-stop/kill by app-killer modules. Kill-switch: /data/local/tmp/mdbridge.DISABLE</string>
+</resources>
