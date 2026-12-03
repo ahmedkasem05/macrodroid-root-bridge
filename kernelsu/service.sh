@@ -109,6 +109,8 @@ fi
     notified=0
     grants_rerun=0
     hb_seen=0      # 1 once a fresh app heartbeat was observed this daemon run
+    last_pid=""
+    last_grants=0  # epoch of the last grants pass triggered by this loop
     stale_strikes=0
     while true; do
         # Kill-switch: if the flag file exists, idle. The same flag disables
@@ -130,12 +132,19 @@ fi
             # storage is unlocked (the app process exists). Re-run the
             # boot duties that may silently no-op pre-unlock: the silent
             # grants (idempotent) and the daily macro backup.
-            if [ "$grants_rerun" != 1 ]; then
+            # Also after every restart of the app process (an update, a crash,
+            # a relaunch), because an update can reset grants and appops; at
+            # most once per 10 minutes so a crash loop cannot spam pm/appops.
+            gnow=$(date '+%s' 2>/dev/null)
+            case "$gnow" in ''|*[!0-9]*) gnow=0 ;; esac
+            if [ "$grants_rerun" != 1 ] || { [ "$pid" != "$last_pid" ] && [ $((gnow - last_grants)) -ge 600 ]; }; then
                 grants_rerun=1
+                last_grants=$gnow
                 if [ -f "$MODDIR/grants.sh" ]; then
                     sh "$MODDIR/grants.sh" >/dev/null 2>&1
                 fi
             fi
+            last_pid="$pid"
             backup_macros
             # Freeze/wedge detection (pid alive, heartbeat stale). Only armed
             # after a FRESH beat was seen this run, so a missing Vector module,
