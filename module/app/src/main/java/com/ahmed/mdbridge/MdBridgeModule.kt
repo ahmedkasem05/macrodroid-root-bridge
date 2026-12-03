@@ -28,6 +28,11 @@ class MdBridgeModule : IXposedHookLoadPackage {
                 Log.app("kill-switch flag present; installing nothing in ${lpparam.packageName}")
                 return
             }
+            // Logged in BOTH outcomes, in every process (review 2026-12-03):
+            // File.exists() fails silently under an SELinux denial, so the
+            // on-device kill-switch test reads these lines from the Vector
+            // log to prove per-process whether the flag was actually seen.
+            Log.app("kill-switch: flag absent; proceeding in ${lpparam.packageName}")
             when (lpparam.packageName) {
                 "android" -> Guard.wrap("SystemServerShield.install") {
                     SystemServerShield.install(lpparam)
